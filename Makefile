@@ -96,5 +96,4 @@ help:
 	@echo "  make docker-purge - Remove containers, images, volumes"
 	@echo ""
 diagrams:
-	d2 docs/architecture.d2 docs/architecture.svg
-	d2 docs/solve-flow.d2 docs/solve-flow.svg
+	d2 docs/diagrams/architecture.d2 docs/diagrams/architecture.svg

@@ -1,0 +1,68 @@
+vars: {
+  d2-config: {
+    layout-engine: elk
+    theme-id: 200
+    pad: 48
+  }
+  ic: "https://icons.terrastruct.com"
+}
+
+direction: right
+
+classes: {
+  card: {width: 220; height: 130; label.near: bottom-center; style: {border-radius: 12; stroke-width: 2; font-size: 16}}
+  svc: {style: {fill: "#172554"; stroke: "#60A5FA"; font-color: "#EFF6FF"}}
+  worker: {style: {fill: "#2E1065"; stroke: "#A78BFA"; font-color: "#F5F3FF"}}
+  store: {style: {fill: "#450A0A"; stroke: "#F87171"; font-color: "#FEF2F2"}}
+  queue: {style: {fill: "#451A03"; stroke: "#FBBF24"; font-color: "#FFFBEB"}}
+  dlq: {style: {fill: "#2A0A0A"; stroke: "#F87171"; stroke-dash: 3; font-color: "#FEF2F2"}}
+  ext: {style: {fill: "#0F172A"; stroke: "#94A3B8"; font-color: "#F1F5F9"}}
+  tier: {style: {fill: "#14141F"; stroke: "#475569"; stroke-dash: 4; border-radius: 16; font-color: "#CBD5E1"; font-size: 18}}
+  req: {style: {stroke: "#60A5FA"; stroke-width: 3}}
+  state: {style: {stroke: "#F87171"; stroke-width: 3}}
+  async: {style: {stroke: "#A78BFA"; stroke-width: 3; stroke-dash: 5}}
+  egress: {style: {stroke: "#94A3B8"; stroke-width: 3}}
+}
+
+edge: "Edge" {
+  class: tier
+  clients: "Clients" {class: [card; ext]; icon: ${ic}/tech%2Flaptop.svg}
+  lb: "Load Balancer\n(optional)" {class: [card; ext]; icon: ${ic}/aws%2FNetworking%20%26%20Content%20Delivery%2FElastic-Load-Balancing.svg}
+}
+
+proxy: "Proxy tier" {
+  class: tier
+  nodes: "cfproxy nodes ×N\nstateless" {class: [card; svc]; icon: ${ic}/dev%2Fgo.svg}
+}
+
+redis: "Valkey / Redis" {
+  class: tier
+  grid-columns: 2
+  cache: "Response Cache" {class: [card; store]; icon: ${ic}/dev%2Fredis.svg}
+  clearance: "Clearance Store" {class: [card; store]; icon: ${ic}/dev%2Fredis.svg}
+  ratelimit: "Rate Limiter" {class: [card; store]; icon: ${ic}/dev%2Fredis.svg}
+  jobs: "Solve Queue\n(Stream)" {class: [card; queue]; icon: ${ic}/dev%2Fredis.svg}
+  lock: "Domain Solve Lock" {class: [card; store]; icon: ${ic}/dev%2Fredis.svg}
+  dlq: "Dead Letter Queue" {class: [card; dlq]; icon: ${ic}/dev%2Fredis.svg}
+}
+
+solver: "Solver tier" {
+  class: tier
+  grid-columns: 1
+  workers: "Solver workers ×N" {class: [card; worker]; icon: ${ic}/dev%2Ftypescript.svg}
+  browsers: "Browser Pool" {class: [card; worker]; icon: ${ic}/dev%2Ffirefox.svg}
+}
+
+net: "Egress" {
+  class: tier
+  upstream: "Upstream Proxy Pool" {class: [card; ext]; icon: ${ic}/essentials%2F112-server.svg}
+  origin: "Cloudflare-protected\nSites" {class: [card; ext]; icon: ${ic}/infra%2F019-network.svg}
+}
+
+edge.clients -> edge.lb {class: req}
+edge.lb -> proxy {class: req}
+proxy <-> redis {class: state}
+redis <-> solver {class: async}
+proxy -> net.upstream {class: egress}
+solver -> net.upstream {class: egress}
+net.upstream -> net.origin {class: egress}
