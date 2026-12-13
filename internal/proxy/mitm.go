@@ -28,7 +28,7 @@ func NewCertStore() (*CertStore, error) {
 
 	tmpl := &x509.Certificate{
 		SerialNumber:          big.NewInt(1),
-		Subject:               pkix.Name{CommonName: "Midproxy CA"},
+		Subject:               pkix.Name{CommonName: "cfproxy CA"},
 		NotBefore:             time.Now(),
 		NotAfter:              time.Now().Add(10 * 365 * 24 * time.Hour),
 		KeyUsage:              x509.KeyUsageCertSign,

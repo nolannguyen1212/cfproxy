@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/william1nguyen/midproxy/internal/solver"
-	"github.com/william1nguyen/midproxy/internal/testutil"
+	"github.com/nolannguyen1212/cfproxy/internal/solver"
+	"github.com/nolannguyen1212/cfproxy/internal/testutil"
 )
 
 const lockTTL = 30 * time.Second

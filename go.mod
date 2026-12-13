@@ -1,4 +1,4 @@
-module github.com/william1nguyen/midproxy
+module github.com/nolannguyen1212/cfproxy
 
 go 1.26.1
 

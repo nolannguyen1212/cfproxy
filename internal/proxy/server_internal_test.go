@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/william1nguyen/midproxy/internal/fetch"
+	"github.com/nolannguyen1212/cfproxy/internal/fetch"
 )
 
 func TestRequestBypassesCache(t *testing.T) {

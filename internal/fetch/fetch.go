@@ -12,7 +12,7 @@ import (
 	fhttp "github.com/bogdanfinn/fhttp"
 	tlsClient "github.com/bogdanfinn/tls-client"
 	"github.com/bogdanfinn/tls-client/profiles"
-	"github.com/william1nguyen/midproxy/internal/store"
+	"github.com/nolannguyen1212/cfproxy/internal/store"
 )
 
 type Response struct {

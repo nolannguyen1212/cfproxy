@@ -21,13 +21,13 @@
 DOCKER_COMPOSE_YAML = ./docker-compose.yml
 
 docker-up:
-	docker compose -f $(DOCKER_COMPOSE_YAML) -p midproxy up -d
+	docker compose -f $(DOCKER_COMPOSE_YAML) -p cfproxy up -d
 
 docker-down:
-	docker compose -f $(DOCKER_COMPOSE_YAML) -p midproxy down
+	docker compose -f $(DOCKER_COMPOSE_YAML) -p cfproxy down
 
 docker-purge:
-	docker compose -f $(DOCKER_COMPOSE_YAML) -p midproxy down --rmi local -v
+	docker compose -f $(DOCKER_COMPOSE_YAML) -p cfproxy down --rmi local -v
 
 docker: docker-compose-up
 

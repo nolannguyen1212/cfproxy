@@ -4,7 +4,7 @@ import (
 	"crypto/x509"
 	"testing"
 
-	"github.com/william1nguyen/midproxy/internal/proxy"
+	"github.com/nolannguyen1212/cfproxy/internal/proxy"
 )
 
 func TestNewCertStoreCreatesCA(t *testing.T) {

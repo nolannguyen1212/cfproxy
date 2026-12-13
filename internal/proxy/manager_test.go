@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/william1nguyen/midproxy/internal/proxy"
+	"github.com/nolannguyen1212/cfproxy/internal/proxy"
 )
 
 func newTestManager(urls []string) *proxy.Manager {

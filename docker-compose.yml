@@ -38,7 +38,7 @@ services:
     ports:
       - 8080:8080
     volumes:
-      - ./configs/config.yaml:/etc/midproxy/config.yaml:ro
+      - ./configs/config.yaml:/etc/cfproxy/config.yaml:ro
     depends_on:
       - valkey
     <<: *common
