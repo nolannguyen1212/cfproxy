@@ -3,7 +3,7 @@ package fetch_test
 import (
 	"testing"
 
-	"github.com/william1nguyen/midproxy/internal/fetch"
+	"github.com/nolannguyen1212/cfproxy/internal/fetch"
 )
 
 func TestIsCloudflareChallenge_Normal200(t *testing.T) {

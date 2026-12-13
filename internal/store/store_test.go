@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/william1nguyen/midproxy/internal/store"
-	"github.com/william1nguyen/midproxy/internal/testutil"
+	"github.com/nolannguyen1212/cfproxy/internal/store"
+	"github.com/nolannguyen1212/cfproxy/internal/testutil"
 )
 
 // --- Cache tests ---

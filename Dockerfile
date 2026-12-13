@@ -10,6 +10,6 @@ RUN CGO_ENABLED=0 go build -o /proxy ./cmd/proxy
 FROM alpine:3.21
 RUN apk add --no-cache ca-certificates
 COPY --from=builder /proxy /proxy
-COPY configs/config.example.yaml /etc/midproxy/config.yaml
+COPY configs/config.example.yaml /etc/cfproxy/config.yaml
 EXPOSE 8080
-ENTRYPOINT ["/proxy", "-config", "/etc/midproxy/config.yaml"]
+ENTRYPOINT ["/proxy", "-config", "/etc/cfproxy/config.yaml"]

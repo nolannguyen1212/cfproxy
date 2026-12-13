@@ -1,190 +1,137 @@
-# Midproxy
+# cfproxy
 
-Midproxy is an HTTP/HTTPS forward proxy that detects Cloudflare challenges and coordinates browser-based clearance solving. It combines TLS interception, bounded request retries, upstream proxy failover, distributed rate limiting, response caching, and asynchronous solver workers.
+cfproxy is a forward proxy for scraping sites behind Cloudflare. It
+intercepts HTTP and HTTPS traffic, caches responses, rate-limits clients,
+retries through a pool of upstream proxies, and, when a Cloudflare challenge
+appears, hands the domain to a browser-based solver instead of blocking the
+request. Several proxy nodes and several solver workers run side by side and
+share all state through Valkey or Redis, so each tier scales out on its own.
 
-HTTP requests enter the forwarding pipeline without tunneling. HTTPS `CONNECT` tunnels are terminated with dynamically generated certificates so the proxy can inspect, route, cache, retry, and solve requests through the same pipeline.
+## Features
+
+- **HTTP and HTTPS in one endpoint**: plain HTTP is forwarded directly, and
+  `CONNECT` tunnels are terminated with per-host certificates so both go
+  through the same pipeline.
+- **Shared response cache**: eligible `GET 200` responses are cached in
+  Redis with a configurable TTL that an origin `max-age` can shorten but
+  never extend.
+- **Distributed rate limiting**: per-client-IP fixed window or token bucket,
+  shared across every proxy node.
+- **Upstream failover**: round-robin proxy selection with a circuit breaker
+  per upstream and capped exponential retry.
+- **Cloudflare challenge handling**: `403`/`503` challenge pages are
+  detected, queued for solving, and answered with `503` and `Retry-After`.
+- **Solve deduplication**: one lock per domain across all nodes, so a
+  challenge is solved once no matter how many clients hit it.
+- **Identity binding**: cookies, user agent, and the browser's upstream
+  proxy are stored together and reused together.
+- **Bounded browser pool**: reusable browsers with tab limits, a waiter
+  queue, and idle cleanup.
+- **Dead-letter queue**: jobs that exhaust their retries are kept with their
+  final error for inspection.
 
 ## Architecture
 
-```mermaid
-flowchart LR
-    Client[HTTP client] --> Proxy[Midproxy]
-    Proxy --> MITM[HTTP and TLS interception]
-    MITM --> Guard[Rate limit and cache]
-    Guard --> Forward[Retrying forwarder]
-    Forward --> Pool[Upstream proxy pool]
-    Pool --> Origin[Target origin]
+<img src="docs/diagrams/architecture.svg" alt="Architecture" width="1000">
 
-    Guard <--> Redis[(Valkey / Redis)]
-    Forward -->|challenge job| Redis
-    Redis -->|stream:solve| Worker[Solver workers]
-    Worker --> Browser[Browser pool]
-    Browser --> Origin
-    Worker -->|cookies and browser identity| Redis
-```
+Blue arrows are client requests, red is shared state access, dashed purple
+is the asynchronous solve path, and grey is egress to upstream proxies and
+origins.
 
-### Interception and Forwarding Model
+Proxy nodes and solver workers are stateless. Everything they share lives in
+Valkey or Redis, so any node can serve any client and any worker can take
+any job.
 
-Midproxy exposes one forward-proxy endpoint for both HTTP and HTTPS traffic. Plain HTTP requests enter the request pipeline immediately. For HTTPS, Midproxy accepts `CONNECT`, generates and caches a certificate for the requested host, completes a TLS handshake with the client, and parses the decrypted requests carried by that connection.
-
-After interception, both protocols follow the same policy: rate-limit by client IP, check the response cache, choose an upstream route, and forward with a browser-like TLS profile. A solve result binds clearance cookies, user agent, and the upstream proxy used by the browser; subsequent requests reuse that proxy so Cloudflare sees a consistent network and browser identity.
-
-The generated certificate authority exists only in process memory and changes on restart. Clients must accept that CA (or disable certificate verification during local testing) for HTTPS interception. Midproxy is therefore intended for controlled clients and environments, not as a transparent public proxy.
-
-### Upstream Selection and Fault Handling
-
-The upstream manager selects configured proxies in round-robin order. Each upstream has an independent circuit breaker:
-
-```mermaid
-stateDiagram-v2
-    [*] --> Closed
-    Closed --> Open: failure threshold reached
-    Open --> HalfOpen: reset timeout elapsed
-    HalfOpen --> Closed: probe succeeds
-    HalfOpen --> Open: probe fails
-```
-
-A successful request closes the circuit and clears its failure count. Transport failures increment the count and may open the circuit. Replayable requests retry with exponential backoff capped by `retry_max_delay`; each attempt resolves the route again, allowing another healthy upstream to be selected. Bodies larger than 1 MiB that cannot be recreated are forwarded once to avoid duplicating a partial or non-repeatable write.
-
-Cloudflare challenge responses are handled separately from transport failures. If stored clearance data was used, Midproxy retries before invalidating it and requesting a fresh solve. Without usable clearance data, Midproxy queues a solve job and returns `503 Service Unavailable` with `Retry-After`; it does not hold the client connection open while a browser solves the challenge.
-
-### Shared Redis Coordination
-
-Valkey or Redis is the shared coordination layer for proxy instances and solver workers.
-
-| Key space | Purpose |
+| Component | Responsibility |
 | --- | --- |
-| `cache:{method}:{url}` | Serialized cacheable response with a bounded TTL |
-| `rl:{clientIP}` | Fixed-window request counter |
-| `rl:tb:{clientIP}` | Token-bucket state |
-| `solving:{domain}` | Expiring domain solve lock whose value is the active job ID |
-| `stream:solve` | Reliable solve-job stream consumed by the `solvers` group |
-| `cookies:{domain}` | Rotating list of clearance results |
-| `retry:{jobID}` | Expiring solver retry counter |
-| `queue:dead` | Jobs that exhausted solver retries |
+| **Proxy** (Go) | TLS interception, rate limit, cache, upstream routing, retry, challenge detection |
+| **Valkey / Redis** | Cache, rate-limit counters, solve lock, job stream, clearance identities, dead letters |
+| **Solver** (Node.js) | Consumes solve jobs, drives a pooled browser, stores the clearance identity |
+| **Upstream proxies** | Egress IPs for proxy traffic and solver browsers, each with its own circuit breaker |
 
-The domain lock deduplicates normal solve requests across proxy instances. Its remaining TTL becomes the client's retry delay when another solve is already active. Solver workers verify that a stream job still owns the domain lock before launching a browser, so superseded jobs are acknowledged without doing stale work.
+The generated certificate authority lives only in process memory and changes
+on restart. Clients must trust it, or disable verification for local
+testing, so cfproxy is meant for controlled clients, not as a public
+transparent proxy.
 
-Rate limiting supports fixed-window and token-bucket strategies. Redis errors fail open so loss of the coordination store does not turn the limiter into a proxy-wide outage. Other Redis-backed features degrade independently: cache misses fall through to forwarding, while solve jobs cannot be coordinated until Redis is available.
+### Shared state
 
-### Challenge Solver
-
-Solver workers consume one job at a time from a Redis Streams consumer group and process jobs concurrently through a shared browser pool. The pool creates at most `MAX_BROWSERS` browser processes, permits at most `MAX_TABS` active pages per browser, queues excess acquisitions, and closes idle browsers in the background.
-
-Each browser is launched with one round-robin upstream proxy. The worker navigates to the challenged URL, waits for `cf_clearance`, captures all available cookies and the browser user agent, then stores that identity together with the browser's proxy URL. Failed jobs are acknowledged and requeued with the same job ID. Once `MAX_JOB_RETRIES` is reached, the job and its final error are moved to `queue:dead` for inspection.
-
-### Supported Behavior
-
-| Area | Behavior |
+| Key | Purpose |
 | --- | --- |
-| Proxy protocols | HTTP forwarding and HTTPS `CONNECT` interception |
-| Upstream routing | Direct connection or round-robin proxy selection |
-| Fault handling | Per-upstream circuit breaker and capped exponential retry |
-| Challenge handling | Detection of Cloudflare `403`/`503` challenge pages |
-| Solve coordination | Domain deduplication, Redis Streams consumer group, stale-job rejection |
-| Browser capacity | Reusable browser pool, tab limits, waiter queue, idle cleanup |
-| Caching | Eligible `GET 200` responses with configurable and origin-bounded TTL |
-| Rate limiting | Per-client-IP fixed window or token bucket |
-| Operations | `/healthz`, graceful proxy shutdown, solver dead-letter queue |
+| `cache:{method}:{url}` | Cacheable response with bounded TTL |
+| `rl:{clientIP}` · `rl:tb:{clientIP}` | Fixed-window counter · token-bucket state |
+| `solving:{domain}` | Expiring solve lock; value is the active job ID |
+| `stream:solve` | Solve-job stream read by the `solvers` consumer group |
+| `cookies:{domain}` | Rotating list of clearance identities |
+| `retry:{jobID}` · `queue:dead` | Solver retry counter · jobs that exhausted retries |
 
-Authentication, access-control lists, persistent CA management, transparent proxying, WebSocket tunneling, distributed circuit-breaker state, and automatic dead-letter replay are not implemented.
+## How it works
 
-## Data Flow
+### Request handling
 
-### Request Flow
+HTTP enters the pipeline directly. For HTTPS, cfproxy accepts `CONNECT`,
+completes a TLS handshake with the client, and parses the decrypted
+requests. Every request then goes through the same steps: rate limit by
+client IP, cache lookup, route selection, and a forward with a browser-like
+TLS profile. Eligible `200` responses are cached on the way back.
 
-```mermaid
-sequenceDiagram
-    participant C as Client
-    participant P as Midproxy
-    participant R as Redis
-    participant U as Upstream manager
-    participant O as Origin
+Cache lookup is skipped for non-`GET` requests and for requests carrying
+authorization, cookies, or no-cache directives. Responses are stored only if
+they are successful and free of `Set-Cookie`, `Vary`, `private`, `no-store`,
+`no-cache`, or a zero max-age.
 
-    C->>P: HTTP request or HTTPS CONNECT
-    opt HTTPS
-        P-->>C: 200 Connection Established
-        P->>C: TLS handshake with host certificate
-    end
-    P->>R: Apply client-IP rate limit
-    alt Limit exceeded
-        P-->>C: 429 Too Many Requests
-    else Allowed
-        P->>R: Look up cached GET response
-        alt Cache hit
-            R-->>P: Status, headers, and body
-            P-->>C: Cached response
-        else Cache miss or bypass
-            P->>U: Resolve clearance-bound or healthy route
-            U->>O: Forward request
-            O-->>U: Origin response
-            U-->>P: Status, headers, and body
-            P->>R: Cache eligible response
-            P-->>C: Origin response
-        end
-    end
-```
+### Solving a challenge
 
-Cache lookup is bypassed for non-`GET` requests and requests carrying authorization, cookies, or explicit no-cache directives. Responses are cached only when they are successful and do not contain `Set-Cookie`, `Vary`, private, no-store, no-cache, or zero max-age directives. A positive origin `s-maxage` or `max-age` may shorten, but never extend, the configured cache TTL.
+A challenge response never holds the client connection open. cfproxy takes
+`SET NX solving:{domain}` and, if it wins, adds a job to `stream:solve`. It
+answers `503` with `Retry-After`; a node that loses the lock uses the
+lock's remaining TTL as the delay.
 
-### Retry and Challenge Flow
+A solver worker reads the job from the `solvers` consumer group and checks
+that the job still owns the domain lock, so superseded jobs are acknowledged
+without launching a browser. It then solves the challenge in a pooled
+browser behind one upstream proxy and stores the cookies, user agent, and
+that proxy under `cookies:{domain}`. Later requests for the domain are
+forwarded through the same proxy with the same cookies and user agent, so
+Cloudflare sees one consistent browser.
 
-```mermaid
-flowchart TD
-    Start[Forward request] --> Result{Result}
-    Result -->|Transport error| Fail[Record upstream failure]
-    Fail --> Replay{Request replayable and attempts remain?}
-    Replay -->|Yes| Wait[Backoff and select route again]
-    Wait --> Start
-    Replay -->|No| BadGateway[Return 502]
+### Retry and failure
 
-    Result -->|Normal response| Success[Record success]
-    Success --> Return[Cache if eligible and return]
+Transport failures count against the upstream that served them. Each
+upstream moves `Closed → Open` after `failure_threshold` failures,
+`Open → HalfOpen` after `reset_timeout`, and back to `Closed` when a probe
+succeeds. Replayable requests retry with exponential backoff up to
+`retry_max_delay`, and every attempt resolves the route again so another
+healthy upstream can be picked. Bodies over 1 MiB that cannot be replayed
+are forwarded once.
 
-    Result -->|Cloudflare challenge| HasIdentity{Clearance identity used?}
-    HasIdentity -->|Yes, attempts remain| Wait
-    HasIdentity -->|No or exhausted| Queue[Acquire domain lock and enqueue solve]
-    Queue --> Solving[Return 503 with Retry-After]
-```
+If stored clearance data was used, cfproxy retries before invalidating it
+and requesting a fresh solve. A failed solve is acknowledged and requeued
+under the same job ID; after `MAX_JOB_RETRIES` it moves to `queue:dead`.
 
-Retries occur inside one request handler, and each forwarding attempt shares its 30-second request context. Backoff sleeps are not context-aware. A timeout after the origin accepted a non-idempotent request can still be ambiguous; callers should use idempotency controls appropriate to the target service.
+| Failure | Behavior |
+| --- | --- |
+| Redis unavailable (rate limit) | Fails open; requests are not blocked |
+| Redis unavailable (cache) | Treated as a miss; request is forwarded |
+| Redis unavailable (solving) | Jobs cannot be coordinated until Redis returns |
+| Upstream proxy failing | Circuit opens; traffic shifts to healthy upstreams |
+| Solver crash mid-job | Message stays pending (no automatic reclaim); the lock expires after `solver.timeout` so a new job can be queued |
+| Solve keeps failing | Job moves to `queue:dead` after `MAX_JOB_RETRIES` |
 
-### Solver Flow
+Not implemented: authentication, access-control lists, persistent CA
+management, transparent proxying, WebSocket tunneling, distributed
+circuit-breaker state, and automatic dead-letter replay.
 
-```mermaid
-sequenceDiagram
-    participant C as Client
-    participant P as Midproxy
-    participant R as Redis
-    participant W as Solver worker
-    participant B as Browser pool
-    participant O as Origin
+## Deployment
 
-    P->>R: SET NX solving:{domain} = jobID
-    alt Solve already active
-        R-->>P: Lock exists with remaining TTL
-        P-->>C: 503 and Retry-After
-    else Lock acquired
-        P->>R: XADD stream:solve
-        P-->>C: 503 and Retry-After
-        W->>R: XREADGROUP job
-        W->>R: Verify job owns domain lock
-        W->>B: Acquire browser tab
-        B->>O: Navigate through selected proxy
-        O-->>B: Clearance cookies
-        B-->>W: Cookies, user agent, and proxy
-        W->>R: Store cookies:{domain}
-        W->>R: XACK job
-    end
+`docker-compose.yml` runs three services: `valkey` (Valkey 8, 512 MB
+`allkeys-lru`, persistent volume), `proxy` (port 8080, reads
+`configs/config.yaml`), and `solver` (reads `solver/.env`, 256 MB
+`/dev/shm`). Scale a tier by running more replicas of `proxy` or `solver`
+against the same Valkey.
 
-    C->>P: Retry request later
-    P->>R: Rotate clearance result
-    P->>O: Forward with matching identity and proxy
-    O-->>P: Non-challenge response
-    P-->>C: Response
-```
-
-If solving fails, the worker acknowledges the current stream message before requeueing it. This avoids leaving that delivery pending while preserving the logical job ID and domain lock. Exhausted jobs enter the dead-letter list; the solve lock expires independently according to `solver.timeout`.
+The proxy and solver GitHub Actions workflows run lint, tests, and build for
+their own paths on every pull request to `master`.
 
 ## Getting Started
 
@@ -198,8 +145,8 @@ Requirements:
 - A client such as `curl` that supports forward proxies.
 
 ```bash
-git clone https://github.com/william1nguyen/midproxy.git
-cd midproxy
+git clone https://github.com/nolannguyen1212/cfproxy.git
+cd cfproxy
 cp configs/config.example.yaml configs/config.yaml
 cp solver/.env.example solver/.env
 ```
@@ -262,14 +209,14 @@ NAVIGATION_TIMEOUT=60000
 MAX_JOB_RETRIES=3
 ```
 
-Solver time values are in milliseconds. `PROXY_LIST` should correspond to the proxy routes available to Midproxy because a solved identity remains bound to the route used by its browser.
+Solver time values are in milliseconds. `PROXY_LIST` should correspond to the proxy routes available to cfproxy because a solved identity remains bound to the route used by its browser.
 
-### Running Midproxy
+### Running Locally
 
 Start the complete deployment:
 
 ```bash
-docker compose -p midproxy up -d
+docker compose -p cfproxy up -d
 ```
 
 Verify the proxy and forward an HTTP request:
@@ -279,7 +226,7 @@ curl http://localhost:8080/healthz
 curl -x http://localhost:8080 http://example.com
 ```
 
-For HTTPS interception, the client must trust Midproxy's current in-memory CA. `curl -k` disables certificate verification and is suitable only for local testing:
+For HTTPS interception, the client must trust cfproxy's current in-memory CA. `curl -k` disables certificate verification and is suitable only for local testing:
 
 ```bash
 curl -k -x http://localhost:8080 https://example.com
@@ -319,3 +266,11 @@ make lint
 ```
 
 The proxy suite covers HTTP and HTTPS interception, cache policy, rate limiting, replay-safe retries, circuit-breaker transitions, solve locking, and Redis-backed storage. The solver suite covers queue processing, retries and dead-letter handling, browser-pool capacity, cookie persistence, and stale-job rejection.
+
+## Learn more
+
+Every proxy option is documented in
+[configs/config.example.yaml](configs/config.example.yaml) and every solver
+option in [solver/.env.example](solver/.env.example). The diagram sources
+are in [docs/diagrams/](docs/diagrams/); run `make diagrams` to re-render
+them.

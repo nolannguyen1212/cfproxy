@@ -13,12 +13,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nolannguyen1212/cfproxy/internal/errs"
+	"github.com/nolannguyen1212/cfproxy/internal/fetch"
+	"github.com/nolannguyen1212/cfproxy/internal/ratelimit"
+	"github.com/nolannguyen1212/cfproxy/internal/solver"
+	"github.com/nolannguyen1212/cfproxy/internal/store"
 	"github.com/rs/zerolog/log"
-	"github.com/william1nguyen/midproxy/internal/errs"
-	"github.com/william1nguyen/midproxy/internal/fetch"
-	"github.com/william1nguyen/midproxy/internal/ratelimit"
-	"github.com/william1nguyen/midproxy/internal/solver"
-	"github.com/william1nguyen/midproxy/internal/store"
 )
 
 const maxReplayBodyBytes = 1 << 20

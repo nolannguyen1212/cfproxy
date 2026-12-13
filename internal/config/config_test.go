@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nolannguyen1212/cfproxy/internal/config"
 	"github.com/stretchr/testify/require"
-	"github.com/william1nguyen/midproxy/internal/config"
 )
 
 func writeTemp(t *testing.T, content string) string {

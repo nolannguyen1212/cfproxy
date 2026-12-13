@@ -14,19 +14,20 @@
 	solver-dev \
 	lint-proxy \
 	lint-solver \
-	lint
+	lint \
+	diagrams
 
 # DOCKER
 DOCKER_COMPOSE_YAML = ./docker-compose.yml
 
 docker-up:
-	docker compose -f $(DOCKER_COMPOSE_YAML) -p midproxy up -d
+	docker compose -f $(DOCKER_COMPOSE_YAML) -p cfproxy up -d
 
 docker-down:
-	docker compose -f $(DOCKER_COMPOSE_YAML) -p midproxy down
+	docker compose -f $(DOCKER_COMPOSE_YAML) -p cfproxy down
 
 docker-purge:
-	docker compose -f $(DOCKER_COMPOSE_YAML) -p midproxy down --rmi local -v
+	docker compose -f $(DOCKER_COMPOSE_YAML) -p cfproxy down --rmi local -v
 
 docker: docker-compose-up
 
@@ -94,3 +95,5 @@ help:
 	@echo "  make docker-down  - Stop docker containers"
 	@echo "  make docker-purge - Remove containers, images, volumes"
 	@echo ""
+diagrams:
+	d2 docs/diagrams/architecture.d2 docs/diagrams/architecture.svg

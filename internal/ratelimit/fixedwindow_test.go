@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/william1nguyen/midproxy/internal/ratelimit"
-	"github.com/william1nguyen/midproxy/internal/testutil"
+	"github.com/nolannguyen1212/cfproxy/internal/ratelimit"
+	"github.com/nolannguyen1212/cfproxy/internal/testutil"
 )
 
 func TestFixedWindowUnderLimit(t *testing.T) {
