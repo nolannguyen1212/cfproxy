@@ -1,0 +1,44 @@
+vars: {
+  d2-config: {
+    theme-id: 0
+    pad: 40
+  }
+}
+
+shape: sequence_diagram
+
+client: Client
+proxy: "Midproxy (any node)"
+redis: "Valkey / Redis"
+worker: "Solver worker (any node)"
+browser: "Browser pool"
+origin: Origin
+
+challenge: "1 · Challenge detected" {
+  client -> proxy: GET /page
+  proxy -> origin: forward
+  origin -> proxy: "403 / 503 challenge"
+  proxy -> redis: "SET NX solving:{domain} = jobID"
+  redis -> proxy: "lock acquired (or remaining TTL)"
+  proxy -> redis: "XADD stream:solve"
+  proxy -> client: "503 + Retry-After"
+}
+
+solve: "2 · Solve asynchronously" {
+  worker -> redis: "XREADGROUP (group: solvers)"
+  worker -> redis: "verify job owns lock"
+  worker -> browser: "acquire tab"
+  browser -> origin: "navigate via upstream proxy"
+  origin -> browser: "cf_clearance cookies"
+  browser -> worker: "cookies + user agent + proxy"
+  worker -> redis: "store cookies:{domain}"
+  worker -> redis: "XACK"
+}
+
+reuse: "3 · Retry with clearance" {
+  client -> proxy: "GET /page (after Retry-After)"
+  proxy -> redis: "rotate cookies:{domain}"
+  proxy -> origin: "forward with same cookies, UA, proxy"
+  origin -> proxy: "200"
+  proxy -> client: "200"
+}

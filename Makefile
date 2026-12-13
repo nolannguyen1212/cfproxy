@@ -14,7 +14,8 @@
 	solver-dev \
 	lint-proxy \
 	lint-solver \
-	lint
+	lint \
+	diagrams
 
 # DOCKER
 DOCKER_COMPOSE_YAML = ./docker-compose.yml
@@ -94,3 +95,6 @@ help:
 	@echo "  make docker-down  - Stop docker containers"
 	@echo "  make docker-purge - Remove containers, images, volumes"
 	@echo ""
+diagrams:
+	d2 docs/architecture.d2 docs/architecture.svg
+	d2 docs/solve-flow.d2 docs/solve-flow.svg
